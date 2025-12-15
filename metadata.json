@@ -1,0 +1,5 @@
+{
+  "name": "EvalúaFácil - Evaluador Inteligente de Fichas",
+  "description": "Aplicación para la evaluación automática de fichas de alumnado basada en Resultados de Aprendizaje y Criterios de Evaluación específicos, potenciada por Google Gemini.",
+  "requestFramePermissions": []
+}
