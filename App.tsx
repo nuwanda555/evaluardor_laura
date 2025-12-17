@@ -8,10 +8,21 @@ import { HistoryPanel } from './components/HistoryPanel';
 import { RESULTADOS_APRENDIZAJE, WORD_COUNT_OPTIONS } from './constants';
 import { EvaluationConfig, EvaluationResponse, RubricRow, EvaluationRecord } from './types';
 import { evaluateWorksheet } from './services/geminiService';
+import { AliasModal } from './components/AliasModal';
+import { ModuleSelector } from './components/ModuleSelector';
 
 const App: React.FC = () => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [selectedRAIds, setSelectedRAIds] = useState<number[]>([]);
+  const [selectedCriteriaIds, setSelectedCriteriaIds] = useState<string[]>([]);
+
+  // New state for Alias and Modules
+  const [alias, setAlias] = useState<string>('');
+  const [isAliasModalOpen, setIsAliasModalOpen] = useState(false);
+  const [modules, setModules] = useState<any[]>([]);
+  const [selectedModule, setSelectedModule] = useState<any | null>(null);
+  const [availableRAs, setAvailableRAs] = useState(RESULTADOS_APRENDIZAJE);
+  const [isLoadingModules, setIsLoadingModules] = useState(false);
+  const [isLoadingRAs, setIsLoadingRAs] = useState(false);
   const [config, setConfig] = useState<EvaluationConfig>({
     teacherWordCount: 'medium',
     studentWordCount: 'medium'
@@ -32,9 +43,35 @@ const App: React.FC = () => {
   useEffect(() => {
     const savedModel = localStorage.getItem('GEMINI_MODEL');
     const savedHistory = localStorage.getItem('EVALUATION_HISTORY');
+    const savedAlias = localStorage.getItem('TEACHER_ALIAS');
+    const savedRAs = localStorage.getItem('SELECTED_MODULE_RAS');
+    const savedModule = localStorage.getItem('SELECTED_MODULE');
 
     if (savedModel) {
       setCurrentModel(savedModel);
+    }
+
+    if (savedAlias) {
+      setAlias(savedAlias);
+      fetchModules(savedAlias);
+    } else {
+      setIsAliasModalOpen(true);
+    }
+
+    if (savedRAs) {
+      try {
+        setAvailableRAs(JSON.parse(savedRAs));
+      } catch (e) {
+        console.error('Failed to parse saved RAs', e);
+      }
+    }
+
+    if (savedModule) {
+      try {
+        setSelectedModule(JSON.parse(savedModule));
+      } catch (e) {
+        console.error('Failed to parse saved module', e);
+      }
     }
 
     if (savedHistory) {
@@ -45,6 +82,74 @@ const App: React.FC = () => {
       }
     }
   }, []);
+
+  const fetchModules = async (teacherAlias: string) => {
+    setIsLoadingModules(true);
+    try {
+      const response = await fetch(`/gestion/api/modulos/${teacherAlias}`);
+      if (response.ok) {
+        const data = await response.json();
+        setModules(data);
+      } else {
+        console.error('Failed to fetch modules');
+        // If fetch fails (e.g. invalid alias), maybe we should clear alias? 
+        // For now, let's just log error.
+      }
+    } catch (error) {
+      console.error('Error fetching modules:', error);
+    } finally {
+      setIsLoadingModules(false);
+    }
+  };
+
+  const handleSaveAlias = (newAlias: string) => {
+    setAlias(newAlias);
+    localStorage.setItem('TEACHER_ALIAS', newAlias);
+    setIsAliasModalOpen(false);
+    fetchModules(newAlias);
+    // Reset selection when alias changes
+    setSelectedModule(null);
+    setAvailableRAs(RESULTADOS_APRENDIZAJE); // Reset to default or empty
+    localStorage.removeItem('SELECTED_MODULE');
+    localStorage.removeItem('SELECTED_MODULE_RAS');
+  };
+
+  const handleSelectModule = async (module: any) => {
+    setSelectedModule(module);
+    localStorage.setItem('SELECTED_MODULE', JSON.stringify(module));
+    setIsLoadingRAs(true);
+
+    try {
+      const response = await fetch(`/gestion/api/modulo/${module.ciclo_id}/${module.modulo_id}`);
+      if (response.ok) {
+        const data = await response.json();
+        console.log('RAs/CEs fetched:', data.ras);
+
+        if (data.ras && Array.isArray(data.ras)) {
+          // Map API response to internal types
+          const mappedRAs = data.ras.map((ra: any) => ({
+            id: ra.id,
+            title: `${ra.pos}) ${ra.ra}`, // Combine pos and text for title
+            criterios: ra.criterios.map((ce: any) => ({
+              id: ce.id.toString(), // Use DB ID as string
+              description: ce.ce // Map 'ce' to 'description'
+            }))
+          }));
+
+          setAvailableRAs(mappedRAs);
+          localStorage.setItem('SELECTED_MODULE_RAS', JSON.stringify(mappedRAs));
+          // Clear selected RAs as the list has changed
+          setSelectedCriteriaIds([]);
+        }
+      } else {
+        console.error('Failed to fetch module details');
+      }
+    } catch (error) {
+      console.error('Error fetching module details:', error);
+    } finally {
+      setIsLoadingRAs(false);
+    }
+  };
 
   const updateModelDisplay = () => {
     const savedModel = localStorage.getItem('GEMINI_MODEL');
@@ -76,10 +181,27 @@ const App: React.FC = () => {
     setError(null);
   };
 
-  const handleToggleRA = (id: number) => {
-    setSelectedRAIds(prev =>
-      prev.includes(id) ? prev.filter(raId => raId !== id) : [...prev, id]
+  const handleToggleCriteria = (id: string) => {
+    setSelectedCriteriaIds(prev =>
+      prev.includes(id) ? prev.filter(cId => cId !== id) : [...prev, id]
     );
+  };
+
+  const handleToggleRA = (raId: number, allCriteriaIds: string[]) => {
+    setSelectedCriteriaIds(prev => {
+      const allSelected = allCriteriaIds.every(id => prev.includes(id));
+      if (allSelected) {
+        // Deselect all
+        return prev.filter(id => !allCriteriaIds.includes(id));
+      } else {
+        // Select all (add missing ones)
+        const newIds = [...prev];
+        allCriteriaIds.forEach(id => {
+          if (!newIds.includes(id)) newIds.push(id);
+        });
+        return newIds;
+      }
+    });
   };
 
   const handleEvaluate = async () => {
@@ -87,8 +209,8 @@ const App: React.FC = () => {
       setError("Por favor, sube un archivo primero.");
       return;
     }
-    if (selectedRAIds.length === 0) {
-      setError("Por favor, selecciona al menos un Resultado de Aprendizaje.");
+    if (selectedCriteriaIds.length === 0) {
+      setError("Por favor, selecciona al menos un Criterio de Evaluación.");
       return;
     }
 
@@ -106,7 +228,13 @@ const App: React.FC = () => {
         const base64Data = base64String.split(',')[1];
         const mimeType = selectedFile.type || 'application/pdf'; // Default to PDF if empty, though file input restricts
 
-        const selectedRAs = RESULTADOS_APRENDIZAJE.filter(ra => selectedRAIds.includes(ra.id));
+        // Filter RAs to only include selected criteria
+        const selectedRAs = availableRAs
+          .map(ra => ({
+            ...ra,
+            criterios: ra.criterios.filter(c => selectedCriteriaIds.includes(c.id))
+          }))
+          .filter(ra => ra.criterios.length > 0);
 
         try {
           const evaluation = await evaluateWorksheet(
@@ -165,6 +293,16 @@ const App: React.FC = () => {
               <span>Historial</span>
             </button>
             <button
+              onClick={() => setIsAliasModalOpen(true)}
+              className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-slate-600 bg-slate-100 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors border border-slate-200"
+              title="Cambiar Alias"
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+              </svg>
+              <span className="hidden sm:inline">{alias || 'Alias'}</span>
+            </button>
+            <button
               onClick={() => setIsSettingsOpen(true)}
               className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-slate-600 bg-slate-100 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors border border-slate-200"
               title="Configuración API Key"
@@ -193,6 +331,13 @@ const App: React.FC = () => {
           {/* LEFT COLUMN: Controls & Input */}
           <div className="lg:col-span-5 space-y-4 sm:space-y-6">
 
+            <ModuleSelector
+              modules={modules}
+              selectedModule={selectedModule}
+              onSelect={handleSelectModule}
+              isLoading={isLoadingRAs}
+            />
+
             {/* 1. File Upload */}
             <div className="bg-white p-4 sm:p-5 rounded-xl shadow-sm border border-slate-200">
               <h2 className="text-base sm:text-lg font-semibold text-slate-800 mb-3 sm:mb-4 flex items-center gap-2">
@@ -215,8 +360,9 @@ const App: React.FC = () => {
                 Criterios de Evaluación
               </h2>
               <CriteriaSelector
-                allRAs={RESULTADOS_APRENDIZAJE}
-                selectedRAIds={selectedRAIds}
+                allRAs={availableRAs}
+                selectedCriteriaIds={selectedCriteriaIds}
+                onToggleCriteria={handleToggleCriteria}
                 onToggleRA={handleToggleRA}
               />
             </div>
@@ -336,6 +482,13 @@ const App: React.FC = () => {
         history={history}
         onLoad={handleLoadHistory}
         onDelete={handleDeleteHistory}
+      />
+
+      <AliasModal
+        isOpen={isAliasModalOpen}
+        onSave={handleSaveAlias}
+        initialAlias={alias}
+        onClose={alias ? () => setIsAliasModalOpen(false) : undefined}
       />
     </div>
   );

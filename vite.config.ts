@@ -7,7 +7,24 @@ export default defineConfig(({ mode }) => {
   return {
     server: {
       port: 3000,
+
       host: '0.0.0.0',
+      proxy: {
+        '/gestion': {
+          target: 'https://cifpzonzamas.org',
+          changeOrigin: true,
+          secure: false,
+        }
+      }
+    },
+    preview: {
+      proxy: {
+        '/gestion': {
+          target: 'https://cifpzonzamas.org',
+          changeOrigin: true,
+          secure: false,
+        }
+      }
     },
     base: './', // Important for relative paths in production
     plugins: [react()],

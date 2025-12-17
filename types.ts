@@ -41,3 +41,13 @@ export interface EvaluationRecord extends EvaluationResponse {
   timestamp: number;
   fileName: string;
 }
+
+export interface Module {
+  grupo_id: string;
+  modulo_id: string;
+  ciclo_id: string;
+}
+
+export interface ModuleDetails {
+  ras: ResultadoAprendizaje[];
+}
